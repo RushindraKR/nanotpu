@@ -1,0 +1,14 @@
+WARNING: /home/user/tpu/tb/tb_tpu_top.v:87: $readmemh(/home/user/tpu/sim/tests/N8/t02_tiled_gemm_bias_relu/writes.hex): Not enough words in the file for the requested range [0:1048575].
+WARNING: /home/user/tpu/tb/tb_tpu_top.v:88: $readmemh(/home/user/tpu/sim/tests/N8/t02_tiled_gemm_bias_relu/checks.hex): Not enough words in the file for the requested range [0:1048575].
+[8590000] 850 host writes done, starting core
+------------------------------------------------------------
+ test      : /home/user/tpu/sim/tests/N8/t02_tiled_gemm_bias_relu
+ N         : 8   (64 MACs / cycle peak)
+ status    : busy=0 done=1 error=0
+ cycles    : 481
+ active    : 240  (array row-slots used: 49.9 %)
+ instrs    : 33   stalls: 415   weight tiles: 15
+ checks    : 480   mismatches: 0
+ RESULT    : PASS
+------------------------------------------------------------
+/home/user/tpu/tb/tb_tpu_top.v:159: $finish called at 23140000 (1ps)

@@ -1,0 +1,80 @@
+
+14. Printing statistics.
+
+=== tpu_top ===
+
+   Number of wires:              81243
+   Number of wire bits:         104552
+   Number of public wires:        1493
+   Number of public wire bits:   17874
+   Number of memories:               0
+   Number of memory bits:            0
+   Number of processes:              0
+   Number of cells:              88950
+     sky130_fd_sc_hd__a2111oi_0     28
+     sky130_fd_sc_hd__a211o_1      186
+     sky130_fd_sc_hd__a211oi_1     183
+     sky130_fd_sc_hd__a21boi_0     152
+     sky130_fd_sc_hd__a21o_1        97
+     sky130_fd_sc_hd__a21oi_1     3294
+     sky130_fd_sc_hd__a221oi_1     115
+     sky130_fd_sc_hd__a22o_1       126
+     sky130_fd_sc_hd__a22oi_1      561
+     sky130_fd_sc_hd__a311oi_1      28
+     sky130_fd_sc_hd__a31o_2         8
+     sky130_fd_sc_hd__a31oi_1      299
+     sky130_fd_sc_hd__a32o_1         1
+     sky130_fd_sc_hd__a32oi_1        1
+     sky130_fd_sc_hd__a41oi_1        9
+     sky130_fd_sc_hd__and2_0        16
+     sky130_fd_sc_hd__and3_1       408
+     sky130_fd_sc_hd__buf_1         67
+     sky130_fd_sc_hd__buf_2          1
+     sky130_fd_sc_hd__clkbuf_1    1011
+     sky130_fd_sc_hd__dfrtp_1     6200
+     sky130_fd_sc_hd__dfstp_2        2
+     sky130_fd_sc_hd__inv_1       9296
+     sky130_fd_sc_hd__inv_2          5
+     sky130_fd_sc_hd__lpflow_clkbufkapwr_1    652
+     sky130_fd_sc_hd__lpflow_clkinvkapwr_1    472
+     sky130_fd_sc_hd__lpflow_inputiso0n_1   1462
+     sky130_fd_sc_hd__lpflow_isobufsrc_1   1446
+     sky130_fd_sc_hd__maj3_1      1468
+     sky130_fd_sc_hd__mux2_2        16
+     sky130_fd_sc_hd__mux2i_1      210
+     sky130_fd_sc_hd__nand2_1    19687
+     sky130_fd_sc_hd__nand2b_1     205
+     sky130_fd_sc_hd__nand3_1     3286
+     sky130_fd_sc_hd__nand3b_1      27
+     sky130_fd_sc_hd__nand4_1     3075
+     sky130_fd_sc_hd__nor2_1     12306
+     sky130_fd_sc_hd__nor3_1      1600
+     sky130_fd_sc_hd__nor3b_1       15
+     sky130_fd_sc_hd__nor4_1       851
+     sky130_fd_sc_hd__nor4b_1        1
+     sky130_fd_sc_hd__o2111ai_1     39
+     sky130_fd_sc_hd__o211a_1        8
+     sky130_fd_sc_hd__o211ai_1     505
+     sky130_fd_sc_hd__o21a_1       637
+     sky130_fd_sc_hd__o21ai_0     5587
+     sky130_fd_sc_hd__o21ai_1       14
+     sky130_fd_sc_hd__o21bai_1     120
+     sky130_fd_sc_hd__o221a_2        9
+     sky130_fd_sc_hd__o221ai_1      12
+     sky130_fd_sc_hd__o22ai_1     2224
+     sky130_fd_sc_hd__o2bb2ai_1      3
+     sky130_fd_sc_hd__o311ai_0       9
+     sky130_fd_sc_hd__o31ai_1       99
+     sky130_fd_sc_hd__o32ai_1       32
+     sky130_fd_sc_hd__o41ai_1       54
+     sky130_fd_sc_hd__or2_2       1258
+     sky130_fd_sc_hd__or3_1         54
+     sky130_fd_sc_hd__or4_1          9
+     sky130_fd_sc_hd__xnor2_1     2521
+     sky130_fd_sc_hd__xor2_1      6879
+     tpu_sram                        4
+
+   Area for cell type \tpu_sram is unknown!
+
+   Chip area for module '\tpu_top': 581377.587200
+

@@ -1,0 +1,547 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\usepackage{fancyhdr}
+
+\definecolor{tpublue}{HTML}{257de0}
+\definecolor{tpuorange}{HTML}{f47230}
+\definecolor{codebg}{HTML}{f6f8fa}
+\lstset{basicstyle=\ttfamily\footnotesize, backgroundcolor=\color{codebg}, frame=single,
+        rulecolor=\color{black!15}, breaklines=true, columns=fullflexible, keepspaces=true,
+        commentstyle=\color{black!55}, keywordstyle=\color{tpublue}\bfseries}
+\graphicspath{{../docs/figures/}}
+\input{tables.tex}
+
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small NanoTPU -- Technical Report}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+
+\title{\vspace{-1cm}\textbf{NanoTPU: Design, Verification and Implementation of a\\
+TPU-Style Systolic-Array INT8 Inference Accelerator}\\[4pt]
+\large Technical Report}
+\author{NoobMaster}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+\begin{abstract}
+\noindent
+This report describes the design and implementation of NanoTPU, a small tensor processing unit
+built on the same principles as Google's TPU. Its compute core is an $N\times N$ weight-stationary
+systolic array of INT8 multiply--accumulate cells. The array is fed from a Unified Buffer and a
+Weight Buffer and drains into INT32 accumulators. A fixed-point requantisation unit closes the
+loop, so a whole multi-layer network runs on-chip without host intervention. The accelerator is
+programmed with a seven-instruction, 64-bit CISC-style ISA. A controller with three decoupled
+engines and a scoreboard issues the instructions, and it overlaps weight loading with computation.
+Each PE has a \emph{double-buffered} weight register. A switch tag travels with the data, so
+consecutive matrix multiplies with different weights stream back-to-back without draining the array.
+The design is fully parameterised in Verilog-2005 and lint-clean under Verilator. It was verified
+with \regpass/\regtotal{} system tests for $N\in\{4,8,16\}$, including constrained-random programs
+checked against a bit-accurate Python golden model, which itself is cross-checked against an
+independent numpy reference. Synthesis on the SkyWater SKY130 open PDK gives 0.58\,mm$^2$ of
+standard-cell logic for $N=8$, with an estimated clock of about 120\,MHz. A software stack
+(assembler, tiling compiler, quantisation flow) maps a 64--32--10 MLP onto the hardware, and the
+RTL classifies handwritten digits with \demortl\,\% accuracy, the same as the floating-point network.
+It sustains \demompc{} MAC/cycle out of a peak of 64.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%=====================================================================
+\section{Introduction}
+%=====================================================================
+Inference for modern neural networks is dominated by dense matrix multiplication. Fully-connected
+layers, convolutions (via im2col) and the projections of transformer attention blocks all reduce to
+GEMM. General-purpose processors spend most of their energy on instruction fetch, register-file
+traffic and caches rather than on arithmetic. Google's first Tensor Processing Unit
+\cite{jouppi2017} showed that a large systolic array of 8-bit MACs, fed by software-managed on-chip
+buffers and driven by a handful of coarse-grained instructions, improves performance per watt by
+more than an order of magnitude for inference.
+
+This project rebuilds that architecture at a scale where every part can be studied, simulated and
+synthesised on a laptop. The goal was a complete hardware--software system rather than an isolated
+matrix multiplier:
+
+\begin{itemize}[leftmargin=*]
+\item \textbf{Hardware:} a parameterised, synthesizable RTL accelerator with systolic array, on-chip
+  SRAM buffers, accumulators, an activation/requantisation unit, an instruction memory and a
+  controller (Sections~\ref{sec:arch}--\ref{sec:ctrl}).
+\item \textbf{Software:} an ISA, assembler, bit-accurate golden model, tiling compiler and
+  post-training quantisation flow (Section~\ref{sec:sw}).
+\item \textbf{Verification:} a layered, self-checking methodology with directed, corner-case and
+  constrained-random tests (Section~\ref{sec:verif}).
+\item \textbf{Evaluation:} cycle-accurate performance from the hardware's own counters, an analytic
+  model, standard-cell synthesis on SKY130, and an end-to-end neural-network case study
+  (Sections~\ref{sec:perf}--\ref{sec:demo}).
+\end{itemize}
+
+\paragraph{Contributions.} Beyond a textbook systolic array, NanoTPU includes three
+micro-architectural features that matter for real utilisation:
+(i) \emph{tag-propagated weight switching}, where a one-bit tag travelling with the activation
+wave-front commits the double-buffered weights PE by PE, so tiles stream back-to-back with zero
+bubbles;
+(ii) a \emph{decoupled engine controller} with a one-entry pending queue and a hazard scoreboard,
+which gives overlapped execution with sequential semantics;
+(iii) an \emph{accumulator read-modify-write pipeline with forwarding}, which supports K-dimension
+reduction and bias in the accumulators at one row per clock.
+
+%=====================================================================
+\section{Background}
+%=====================================================================
+\subsection{Systolic arrays}
+A systolic array \cite{kung1982} is a grid of identical processing elements that pass data only to
+their nearest neighbours on every clock. For $Y = XW$ with $X\in\mathbb{Z}^{M\times K}$ and
+$W\in\mathbb{Z}^{K\times N}$, three classic dataflows exist: \emph{output-stationary} (each PE
+accumulates one $y_{ij}$), \emph{input-stationary}, and \emph{weight-stationary} (each PE holds one
+$w_{kj}$). The TPU uses weight-stationary: once a tile of $W$ is loaded, every input row reuses it,
+so weight bandwidth is amortised over the batch dimension $M$. Partial sums flow down the columns,
+and activations flow across the rows.
+
+\subsection{Integer quantisation}
+INT8 inference \cite{jacob2018} represents a real tensor as $r = s\,(q - z)$. With symmetric
+quantisation ($z=0$), a dense layer becomes
+\begin{equation}
+  q_y = \operatorname{sat}_8\!\Big(\big\lfloor \tfrac{s_x s_w}{s_y}\,(\textstyle\sum_k q_{x,k}\,q_{w,k} + q_b)\big\rceil\Big),
+\end{equation}
+where the INT32 accumulation is exact and the real rescale factor $s_xs_w/s_y$ is approximated by a
+fixed-point multiplier and shift, $Q/2^S$. NanoTPU implements exactly this arithmetic in hardware.
+
+%=====================================================================
+\section{Architecture}\label{sec:arch}
+%=====================================================================
+\begin{figure}[t]
+  \centering\includegraphics[width=0.58\linewidth]{fig_architecture.pdf}
+  \caption{NanoTPU block diagram. Orange: control engines. Yellow: SRAM buffers. Blue: compute.
+  Coloured arrows show the main dataflow: weights (yellow), activations into the array (blue),
+  and post-processing back to the UB (green).}
+  \label{fig:arch}
+\end{figure}
+
+Figure~\ref{fig:arch} shows the top level. The host owns all memories while the core is idle. It
+writes the program, weights, inputs and biases through a 32-bit memory-mapped port, then writes
+\texttt{CTRL.start}. The core then runs autonomously until \texttt{HALT}, when it raises
+\texttt{irq}. Table~\ref{tab:params} lists the default parameters.
+
+\begin{table}[h]
+\centering\small
+\caption{Default configuration ($N=8$). Every value is a Verilog parameter.}\label{tab:params}
+\begin{tabular}{lll}\toprule
+Parameter & Value & Notes\\\midrule
+Array & $8\times8$ PEs & 64 INT8 MAC/cycle peak; $N$ = 4, 8, 16 verified\\
+Unified Buffer & $1024\times 8\times$INT8 = 8\,KB & activations, 1 read + 1 write port\\
+Weight Buffer & $1024\times 8\times$INT8 = 8\,KB & 128 weight tiles\\
+Accumulators & $1024\times 8\times$INT32 = 32\,KB & read-modify-write each cycle\\
+Instruction memory & $512\times 64$\,b = 4\,KB & \\
+Host bus & 32-bit, 20-bit word address & CSRs + all memories mapped\\\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Processing element}
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.62\linewidth]{fig_pe.pdf}
+\caption{Processing element. The switch tag selects the shadow weight for the tagged activation
+and commits it to $w_{\text{active}}$ in the same cycle.}
+\label{fig:pe}
+\end{figure}
+
+Each PE (Fig.~\ref{fig:pe}) computes $\text{psum}_{\text{out}} \leftarrow \text{psum}_{\text{in}} +
+a_{\text{in}}\cdot w_{\text{eff}}$ with an $8\times8$ signed multiplier and a 32-bit adder, and it
+forwards $a_{\text{in}}$ to the right. It holds two weights. $w_{\text{shadow}}$ belongs to a
+vertical shift chain used by \texttt{LOADW}, and $w_{\text{active}}$ is the weight in use. A one-bit
+\emph{switch tag} travels in the activation register. When a tagged activation arrives, the PE uses
+the shadow weight for that product and copies it into $w_{\text{active}}$ in the same cycle.
+
+\subsection{Array, skew and latency}
+Input lane $i$ is delayed by $i$ cycles before entering row $i$. PE$(i,j)$ therefore sees input row
+$r$ at cycle
+\begin{equation}
+  t_{ij}(r) = t_0 + r + i + j .
+\end{equation}
+The partial sum for column $j$ leaves the bottom row at $t_0 + r + N + j$, and an output triangle
+delays column $j$ by $N-1-j$. All $N$ results of row $r$ appear together at
+\begin{equation}
+  t_{\text{out}}(r) = t_0 + r + 2N - 1 ,
+\end{equation}
+which gives a pipeline latency of $2N-1$ and a throughput of one row ($N^2$ MACs) per cycle.
+A sideband tag (accumulate flag and accumulator address) goes through a matching $2N-1$ delay line,
+so the drain logic is self-describing. Because the switch tag rides on the activation, it reaches
+PE$(i,j)$ exactly when the first row of the new tile does. The commit is a diagonal wave-front, and
+rows of the old and new tile coexist in the array without interference (Fig.~\ref{fig:dataflow}).
+
+\begin{figure}[t]
+  \centering\includegraphics[width=\linewidth]{fig_dataflow.pdf}
+  \caption{Systolic wave-front for $N=4$: at cycle $t$, PE$(i,j)$ processes input row $t-i-j$.}
+  \label{fig:dataflow}
+\end{figure}
+
+\subsection{Memory system}
+All buffers are simple-dual-port synchronous SRAMs (1R1W, one-cycle read latency, per-lane write
+enables), so each maps directly onto a compiled SRAM macro. The \textbf{Unified Buffer} stores one
+$N$-element INT8 vector per row. A matrix $X\in\mathbb{Z}^{M\times K}$ is stored as $\lceil K/N\rceil$
+column tiles of $M$ rows each, and the activation unit writes its output in the same layout, so
+layers chain with no data reformatting. The \textbf{Weight Buffer} holds $N\times N$ tiles as $N$
+consecutive rows. \texttt{LOADW} reads them in reverse order into the shadow shift chain, one row per
+cycle.
+
+\subsection{Accumulators}
+The accumulators perform a read-modify-write at one row per cycle. In the cycle a result leaves the
+array, the target row is read. One cycle later the sum is written back. If two consecutive results
+target the same row (for example, single-row MATMULs reducing over $K$), the SRAM would return the
+value from before the write in flight. A forwarding register detects
+$\text{addr}_{\text{read}} = \text{addr}_{\text{write}}$ and supplies the in-flight sum instead.
+Bias needs no hardware: the compiler has the host preload the bias into the layer's accumulator
+region and runs every MATMUL in accumulate mode.
+
+\subsection{Activation unit}
+The activation unit has $N$ lanes and two pipeline stages. Stage 1 computes $p = acc\cdot Q$
+($32\times17$-bit signed product). Stage 2 computes
+\begin{equation}
+  y = \operatorname{sat}_{[-128,127]}\!\Big(\operatorname{ReLU}^{?}\big((p + 2^{S-1}) \gg S\big)\Big),
+\end{equation}
+with an arithmetic shift and round-half-up. $Q$ (16 bit) is set by \texttt{SETQ}, and $S$ and the
+ReLU flag come from the \texttt{ACT} instruction.
+
+%=====================================================================
+\section{Instruction set and controller}\label{sec:ctrl}
+%=====================================================================
+\subsection{ISA}
+Instructions are 64 bits wide:\\ \centerline{\texttt{opcode[63:60] flags[59:56] A[55:40] B[39:24] C[23:8] D[7:0]}}
+Like the TPU, the ISA is CISC-like. One \texttt{MATMUL} streams up to 65{,}535 rows, so instruction
+bandwidth is negligible.
+
+\begin{table}[h]\centering\small
+\caption{NanoTPU instruction set.}\label{tab:isa}
+\begin{tabular}{clp{7.6cm}}\toprule
+Op & Mnemonic & Semantics\\\midrule
+0 & \texttt{NOP} & --\\
+1 & \texttt{LOADW wb=A} & shadow $\leftarrow$ WB$[A..A{+}N{-}1]$\\
+2 & \texttt{MATMUL ub=A acc=B rows=C [ACC][SW]} & if SW: active $\leftarrow$ shadow; for $r<C$:
+   ACC$[B{+}r] \leftarrow$ (ACC ? ACC$[B{+}r]$ : 0) + UB$[A{+}r]\cdot W$\\
+3 & \texttt{ACT acc=A ub=B rows=C shift=D [RELU]} & UB$[B{+}r] \leftarrow$ requant(ACC$[A{+}r]$, $Q$, $D$)\\
+4 & \texttt{SETQ A} & $Q \leftarrow A$\\
+5 & \texttt{SYNC} & barrier: wait until all engines are idle\\
+F & \texttt{HALT} & wait idle; set \texttt{done}, raise \texttt{irq}\\\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Decoupled engines and scoreboard}
+The front end fetches and issues in order, one instruction per two cycles at best. It fetches the
+next instruction in the same cycle as the issue. Issued instructions go to three engines that run
+concurrently: the \emph{weight engine} (WB$\rightarrow$shadow), the \emph{matmul engine}
+(UB$\rightarrow$array$\rightarrow$ACC, with a one-entry pending descriptor so consecutive MATMULs
+stream with zero gap), and the \emph{activation engine} (ACC$\rightarrow$act$\rightarrow$UB).
+Table~\ref{tab:sb} lists the issue conditions, which guarantee that overlapped execution matches
+sequential program order.
+
+\begin{table}[h]\centering\small
+\caption{Scoreboard: an instruction issues when its condition holds.}\label{tab:sb}
+\begin{tabular}{lp{10.5cm}}\toprule
+\texttt{LOADW} & shadow EMPTY, FULL-but-unclaimed (overwrite), or switch wave has left the array\\
+\texttt{MATMUL} & pending slot free $\wedge$ activation engine drained (UB RAW) $\wedge$ (SW $\Rightarrow$ shadow FULL)\\
+\texttt{ACT} & matmul engine idle $\wedge$ array and RMW pipeline drained (ACC RAW) $\wedge$ activation engine idle\\
+\texttt{SYNC}, \texttt{HALT} & all engines idle and drained\\
+\texttt{SETQ}, \texttt{NOP} & always (ACT latches $Q$ when it issues)\\\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Shadow-weight state machine.}
+\texttt{EMPTY/FULL} $\xrightarrow{\texttt{LOADW}}$ \texttt{LOADING} $\xrightarrow{N\text{ rows}}$
+\texttt{FULL} $\xrightarrow{\texttt{MATMUL.SW}}$ \texttt{CLAIMED} $\xrightarrow{\text{first row}}$
+\texttt{WAVE} $\xrightarrow{2N-2}$ \texttt{EMPTY}. The shadow registers can be refilled only after the
+switch wave has passed PE$(N{-}1,N{-}1)$. The minimum interval between weight switches is therefore
+about $3N+6$ cycles: $2N$ for the wave, $N$ to shift, and a few cycles of issue and SRAM latency.
+For batches with $M\geq 3N+6$, weight loading is completely hidden.
+
+\paragraph{Error handling.} Unknown opcodes and a \texttt{MATMUL.SW} with no weights ever loaded set
+\texttt{STATUS.error} and stop the core, which prevents deadlock on malformed programs.
+
+%=====================================================================
+\section{Software stack}\label{sec:sw}
+%=====================================================================
+\begin{description}[leftmargin=0.4cm]
+\item[\texttt{isa.py} / \texttt{asm.py}] Encoder, decoder, disassembler and a text assembler
+  (\texttt{python -m nanotpu.asm prog.s -o prog.hex}).
+\item[\texttt{model.py}] A bit-accurate functional model that executes the program strictly in
+  order: INT32 wrap-around, address wrap, identical requantisation. It is the reference for every
+  hardware test.
+\item[\texttt{compiler.py}] Lowers a stack of quantised dense layers to NanoTPU code. For each
+  layer, it tiles $W$ into $\lceil K/N\rceil\cdot\lceil N_o/N\rceil$ tiles and emits, for each output
+  tile $n_t$ and reduction tile $k_t$, the sequence \texttt{LOADW}; \texttt{MATMUL SW ACC}. A single
+  \texttt{ACT} then requantises all output tiles. Activations ping-pong between two UB regions,
+  each layer gets its own ACC region for preloaded biases, and capacity is checked at compile time.
+  \texttt{overlap=False} inserts \texttt{SYNC} after every tile for ablation studies.
+\item[\texttt{host.py}] Builds the host-bus image: program, UB, WB, ACC writes and expected
+  read-back values. It is serialised to \texttt{\$readmemh} files.
+\end{description}
+
+\begin{lstlisting}[caption={Code emitted for one tile column of a layer ($K=24$, $N=8$).}]
+SETQ    19614
+LOADW   wb=0                              ; tile (nt=0, kt=0)
+MATMUL  ub=0  acc=0 rows=16 ACC SW        ; bias already in ACC
+LOADW   wb=8                              ; overlaps with the MATMUL above
+MATMUL  ub=16 acc=0 rows=16 ACC SW
+LOADW   wb=16
+MATMUL  ub=32 acc=0 rows=16 ACC SW
+...
+ACT     acc=0 ub=80 rows=48 shift=24 RELU ; requantise all output tiles
+HALT
+\end{lstlisting}
+
+%=====================================================================
+\section{Verification}\label{sec:verif}
+%=====================================================================
+\subsection{Methodology}
+Verification is layered:
+\begin{enumerate}[leftmargin=*]
+\item \textbf{Static:} Verilator \texttt{-Wall} lint for $N=4,8,16$ is clean. Yosys infers no
+  latches.
+\item \textbf{Unit:} \texttt{tb\_systolic\_array.v} streams four weight tiles back-to-back and
+  reloads each next tile while the previous one is computing. Every output row is checked against a
+  behavioural dot product (64/128/256 rows for $N=4/8/16$, 0 errors).
+\item \textbf{Two references:} for compiler-generated tests, the golden model is first checked
+  against an independent numpy implementation of the quantised network.
+\item \textbf{System:} \texttt{tb\_tpu\_top.v} replays the Python-generated host writes, runs the
+  program, reads back every expected word through the host bus, and reports the hardware
+  performance counters.
+\item \textbf{Constrained random:} 16 seeds per array size of 60-instruction programs mixing
+  \texttt{LOADW}, \texttt{MATMUL} (random rows from 1 to 40, random ACC/SW), \texttt{ACT}, \texttt{SETQ},
+  \texttt{SYNC} and \texttt{NOP} over fully random memory contents (including the full INT32 range
+  in ACC). The \emph{entire} UB and ACC (10{,}240 words for $N=8$) are compared.
+\end{enumerate}
+Because the golden model is sequential and the RTL overlaps engines, bit-exact agreement shows that
+the scoreboard, the switch-tag protocol and the accumulator bypass preserve program semantics.
+
+\subsection{Results}
+\begin{table}[h]\centering\small
+\caption{System regression (cycle counts are from the RTL performance counter).}\label{tab:reg}
+\regtable
+\end{table}
+
+\paragraph{Bug found by random testing.} The first random run deadlocked in 7 of 8 seeds.
+\texttt{LOADW} originally required an EMPTY shadow, but two consecutive \texttt{LOADW}s are legal:
+the second one overwrites weights that were never used. The RTL waited for a state that only a
+\texttt{MATMUL.SW} could create. The fix allows a \texttt{LOADW} to overwrite a FULL (unclaimed)
+shadow. No directed test had produced this sequence, which shows the value of random stimulus
+checked against an independent model.
+
+\subsection{Waveforms}
+Figure~\ref{fig:wave} is rendered from the VCD of test \texttt{t02} ($16\times37\times23$ GEMM, $N=8$,
+15 weight tiles). It shows the shadow-state machine cycling LOAD$\rightarrow$WAVE, the switch tag on
+the first row of every MATMUL, the next tile's \texttt{w\_shift} burst overlapping the current
+stream, and results reaching the accumulators $2N-1+1$ cycles after the inputs.
+
+\begin{figure}[p]
+  \centering
+  \includegraphics[width=\linewidth]{fig_waveform_zoom.pdf}\\[6pt]
+  \includegraphics[width=\linewidth]{fig_waveform_full.pdf}
+  \caption{Simulated waveforms (Icarus Verilog, rendered from the VCD). Top: first 110 cycles.
+  Bottom: whole program, ending with the ACTIVATE pass (ACC read $\rightarrow$ UB write).}
+  \label{fig:wave}
+\end{figure}
+
+%=====================================================================
+\section{Performance analysis}\label{sec:perf}
+%=====================================================================
+\subsection{Analytic model}
+For a dense layer with $T = K_T N_T$ weight tiles and batch $M$, the RTL runtime is closely modelled by
+\begin{equation}
+  C \approx T\cdot\max(M,\;P_{\text{sw}}) + N_T M + (2N-1) + c_0,\qquad P_{\text{sw}}\approx 3N+6,
+\end{equation}
+where the first term is matmul streaming limited by the weight-switch period, the second term is
+the serialised ACTIVATE pass, and $c_0\approx 20$ cycles covers fetch and drain. For large $M$, the
+utilisation therefore approaches $K_T/(K_T+1)$.
+
+\subsection{Utilisation versus batch size and the value of double buffering}
+\begin{figure}[t]
+  \centering\includegraphics[width=\linewidth]{fig_util_vs_M.pdf}
+  \caption{Measured utilisation ($\text{useful MACs}/(\text{cycles}\cdot N^2)$) for a
+  $M\times32\times32$ GEMM on the $8\times8$ array, with and without weight-load overlap.}
+  \label{fig:util}
+\end{figure}
+
+Figure~\ref{fig:util} and Table~\ref{tab:perf} sweep $M$ for a $32\times32$ layer ($T=16$ tiles).
+With overlap, utilisation rises steeply until $M\approx 3N$, where weight reload is fully hidden,
+and then saturates at 79\,\%, close to the 80\,\% bound set by the serialised ACTIVATE pass.
+Forcing a \texttt{SYNC} after every tile, so that the array drains and the next tile loads with
+nothing overlapping, costs up to $1.78\times$ in runtime at $M=24$. The benefit shrinks at very
+small $M$ (where fixed latency dominates) and at very large $M$ (where the load is a small fraction).
+
+\begin{table}[h]\centering\small
+\caption{Cycle counts of the utilisation sweep ($N=8$, $K=N_o=32$).}\label{tab:perf}
+\perftable
+\end{table}
+
+\subsection{Scaling the array}
+\begin{table}[h]\centering\small
+\caption{$64\times64\times64$ GEMM on different array sizes.}\label{tab:scale}
+\scaletable
+\end{table}
+Table~\ref{tab:scale} and Fig.~\ref{fig:scale} show the trade-off. A $16\times16$ array is 13$\times$
+faster than $4\times4$ on the same problem, but its utilisation drops to 76\,\% because each tile
+now has only $M=64$ rows against a $3N+6 = 54$-cycle switch period and a $2N-1=31$-cycle pipeline,
+and $K_T$ is smaller (so ACTIVATE is relatively costlier). Larger arrays need larger batches. This is
+the same trade-off that led TPU v1 to rely on large inference batches.
+
+\begin{figure}[t]
+  \centering\includegraphics[width=\linewidth]{fig_scaling_N.pdf}
+  \caption{Scaling with array size: runtime, utilisation and SKY130 area of the array.}
+  \label{fig:scale}
+\end{figure}
+
+%=====================================================================
+\section{Logic synthesis on SKY130}\label{sec:synth}
+%=====================================================================
+Each block was synthesised with Yosys 0.33 and mapped with ABC onto the SkyWater SKY130 high-density
+standard-cell library (\texttt{sky130\_fd\_sc\_hd}, typical corner, 25\,$^\circ$C, 1.8\,V)
+\cite{sky130}. The on-chip buffers are black-boxed because they would be SRAM macros (e.g.\
+OpenRAM \cite{openram}). The delay column is ABC's worst combinational register-to-register
+delay without wire load. $f_{\max}$ adds an estimated 0.45\,ns for clock-to-Q and setup, so it is an
+optimistic pre-layout estimate.
+
+\begin{table}[h]\centering\small
+\caption{Synthesis results, SKY130 HD (typical).}\label{tab:synth}
+\syntable
+\end{table}
+
+\begin{figure}[h]
+  \centering\includegraphics[width=0.85\linewidth]{fig_area_breakdown.pdf}
+  \caption{Area breakdown of the $N=8$ core logic.}
+  \label{fig:area}
+\end{figure}
+
+The PE costs about 5{,}300\,$\mu$m$^2$, dominated by the $8\times8$ multiplier and the 32-bit adder
+plus 49 flip-flops. The array accounts for 58\,\% of the core logic (Fig.~\ref{fig:area}). The
+activation unit is surprisingly large (33\,\%) because each of its eight lanes has a $32\times17$
+multiplier and a 50-bit barrel shifter. Time-multiplexing it over fewer lanes, or sharing the
+multiplier with a per-channel scale table, are cheap optimisations, since ACTIVATE runs much less
+often than MATMUL. The critical path is the requantisation multiply-round-shift (7.3\,ns). The PE's
+MAC path is 5.6\,ns. At about 120\,MHz the $N=8$ core delivers a peak of
+$64\times2\times0.12 \approx 15$\,GOPS.
+
+%=====================================================================
+\section{Case study: handwritten-digit classification on the RTL}\label{sec:demo}
+%=====================================================================
+A 64--32--10 MLP was trained in floating point (numpy, Adam, 400 epochs) on the scikit-learn
+$8\times8$ digits dataset \cite{sklearn}, with 1{,}437 training images and 360 held-out test images.
+Post-training quantisation used symmetric per-tensor scales: input pixels $0..16$ map to $0..127$,
+weights use $s_w=\max|W|/127$, biases are INT32 at scale $s_xs_w$, and the hidden activation scale
+is the 99.9th percentile of the training activations. The fixed-point rescale factors are
+\demoqone{} and \demoqtwo.
+
+The compiler maps the whole test set ($M=360$) into one program of \demoinstrs{} instructions
+(40 weight tiles), using a configuration with a larger UB (8192 rows) and ACC (4096 rows).
+Table~\ref{tab:demo} summarises the run. Every one of the \demochecks{} output words read back from
+the RTL matches the golden model, so the hardware accuracy equals the INT8 model accuracy. In this
+case it also equals the float accuracy.
+
+\begin{table}[h]\centering\small
+\caption{Digits MLP on NanoTPU ($N=8$).}\label{tab:demo}
+\begin{tabular}{lr}\toprule
+Float accuracy (numpy) & \demofloat\,\%\\
+INT8 golden-model accuracy & \demoint\,\%\\
+\textbf{RTL accuracy} & \textbf{\demortl\,\%}\\
+Output words checked / mismatches & \demochecks{} / 0\\
+Total cycles (360 images) & \democycles\\
+Useful MACs & \demomacs\\
+Sustained throughput & \demompc{} MAC/cycle (80\,\% of peak)\\
+At 120\,MHz & $\approx$\,139\,$\mu$s per batch, $\approx$\,2.6\,M images/s\\\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+  \centering
+  \begin{subfigure}{0.66\linewidth}\includegraphics[width=\linewidth]{fig_digits_samples.pdf}\end{subfigure}\hfill
+  \begin{subfigure}{0.32\linewidth}\includegraphics[width=\linewidth]{fig_digits_confusion.pdf}\end{subfigure}
+  \caption{Left: test digits with the class computed by the RTL. Right: confusion matrix over the 360 test images.}
+  \label{fig:digits}
+\end{figure}
+
+%=====================================================================
+\section{Limitations and future work}
+%=====================================================================
+\begin{itemize}[leftmargin=*]
+\item \textbf{Overlapping ACTIVATE.} ACT waits for every MATMUL that feeds it because the ACC has a
+  single read port. Banking the accumulators by output tile, or adding a second read port, would
+  remove the $K_T/(K_T+1)$ bound (up to 1.25$\times$ for $K_T=4$).
+\item \textbf{Faster weight switching.} A third weight register, or a column-wise shift that
+  follows the wave-front, would cut $P_{\text{sw}}$ from $\approx3N$ to $N$ and help small batches.
+\item \textbf{UB$\rightarrow$WB path.} Loading weights from computed activations would allow
+  activation$\times$activation products such as $QK^\top$ and $\text{softmax}(\cdot)V$ in attention.
+\item \textbf{Pipelined MAC and full physical design.} Splitting the PE into multiply and add stages
+  should give roughly 1.5$\times$ clock. A full OpenLane/OpenROAD run with OpenRAM macros would give
+  post-route timing and power.
+\item \textbf{Richer post-processing.} Per-channel scales, pooling, and a GELU/softmax lookup table
+  for transformer workloads.
+\end{itemize}
+
+%=====================================================================
+\section{Conclusion}
+%=====================================================================
+NanoTPU is a complete, verified TPU-style accelerator built from first principles. A parameterised
+weight-stationary systolic array with tag-propagated double-buffered weights, a decoupled-engine
+controller with a hazard scoreboard, and an accumulator pipeline with forwarding together sustain
+up to 94\,\% MAC utilisation on GEMMs and run a quantised neural network end-to-end with bit-exact
+results. The project spans the whole stack: RTL, ISA, compiler, quantisation, constrained-random
+verification, performance modelling and standard-cell synthesis. All of it is reproducible with
+open-source tools from a single \texttt{make} command.
+
+\begin{thebibliography}{9}\small
+\bibitem{jouppi2017} N.~P. Jouppi \emph{et al.}, ``In-Datacenter Performance Analysis of a Tensor
+  Processing Unit,'' in \emph{Proc. ISCA}, 2017.
+\bibitem{kung1982} H.~T. Kung, ``Why Systolic Architectures?'' \emph{IEEE Computer}, 15(1), 1982.
+\bibitem{jacob2018} B.~Jacob \emph{et al.}, ``Quantization and Training of Neural Networks for
+  Efficient Integer-Arithmetic-Only Inference,'' in \emph{Proc. CVPR}, 2018.
+\bibitem{chen2016} Y.-H. Chen, J.~Emer, V.~Sze, ``Eyeriss: A Spatial Architecture for
+  Energy-Efficient Dataflow for Convolutional Neural Networks,'' in \emph{Proc. ISCA}, 2016.
+\bibitem{sky130} SkyWater Technology and Google, ``SKY130 Open Source PDK,''
+  \url{https://github.com/google/skywater-pdk}.
+\bibitem{openram} M.~R. Guthaus \emph{et al.}, ``OpenRAM: An Open-Source Memory Compiler,'' in
+  \emph{Proc. ICCAD}, 2016.
+\bibitem{sklearn} F.~Pedregosa \emph{et al.}, ``Scikit-learn: Machine Learning in Python,''
+  \emph{JMLR} 12, 2011.
+\end{thebibliography}
+
+\appendix
+\section{Reproducing the results}
+\begin{lstlisting}[language=bash]
+make lint       # Verilator -Wall, N = 4/8/16
+make unit       # systolic array unit tests
+make regress    # 72 system tests  -> sim/results/regression.md
+make perf       # sweeps            -> sim/results/perf_*.json
+make demo       # digits on RTL     -> sim/results/digits_demo.json
+make figures    # all plots and waveforms
+make synth      # SKY130 synthesis  -> synth/results.txt
+make report     # this document
+\end{lstlisting}
+
+\section{Source inventory}
+\begin{tabular}{ll}\toprule
+\texttt{rtl/tpu\_top.v} & top level, host bus, CSRs, SRAM wiring, ACC RMW + bypass\\
+\texttt{rtl/tpu\_controller.v} & fetch/issue, scoreboard, weight/matmul/activation engines\\
+\texttt{rtl/tpu\_systolic\_array.v} & PE grid, skew/de-skew, tag pipeline\\
+\texttt{rtl/tpu\_pe.v} & INT8 MAC with double-buffered weight\\
+\texttt{rtl/tpu\_activation.v} & requantisation, ReLU, saturation\\
+\texttt{rtl/tpu\_sram.v}, \texttt{tpu\_delay.v} & SRAM model, delay line\\
+\texttt{tb/} & system and unit testbenches\\
+\texttt{sw/nanotpu/} & ISA, assembler, golden model, compiler, host image\\
+\texttt{scripts/}, \texttt{synth/} & regression, sweeps, demo, figures, synthesis\\\bottomrule
+\end{tabular}
+
+\end{document}

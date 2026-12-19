@@ -1,0 +1,21 @@
+digraph PE {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=10, nodesep=0.35, ranksep=0.35, pad=0.2];
+  node  [fontname="Helvetica", fontsize=9, shape=box, style="rounded,filled", fillcolor="#eef4fc", color="#257de0"];
+  edge  [color="#666666", fontname="Helvetica", fontsize=8];
+  win  [label="w_in (from PE above)", shape=plaintext, style=""];
+  ain  [label="a_in, sw_in\n(from left)", shape=plaintext, style=""];
+  pin  [label="psum_in (from above)", shape=plaintext, style=""];
+  wsh  [label="w_shadow\n(8b reg)", fillcolor="#fff3d1", color="#f2a600"];
+  wac  [label="w_active\n(8b reg)", fillcolor="#fff3d1", color="#f2a600"];
+  mux  [label="MUX\nsw_in ? shadow : active", shape=trapezium, style="filled", fillcolor="#fde3d6", color="#f47230"];
+  mul  [label="8 x 8 signed\nmultiplier", shape=circle, fillcolor="#cce3fd"];
+  add  [label="+ (32b)", shape=circle, fillcolor="#cce3fd"];
+  preg [label="psum_out reg (32b)", fillcolor="#fff3d1", color="#f2a600"];
+  areg [label="a_out / sw_out reg", fillcolor="#fff3d1", color="#f2a600"];
+  wout [label="w_out (to PE below)", shape=plaintext, style=""];
+  aout [label="to right PE", shape=plaintext, style=""];
+  pout [label="to PE below", shape=plaintext, style=""];
+  win -> wsh [label="w_shift"]; wsh -> wout; wsh -> wac [label="sw_in"]; wsh -> mux; wac -> mux;
+  ain -> mul; mux -> mul; mul -> add; pin -> add; add -> preg; preg -> pout;
+  ain -> areg; areg -> aout;
+}

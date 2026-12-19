@@ -1,0 +1,6 @@
+tb_systolic_array N=4 : 64 rows checked, 0 errors -> PASS
+/home/user/tpu/tb/tb_systolic_array.v:80: $finish called at 835000 (1ps)
+tb_systolic_array N=8 : 128 rows checked, 0 errors -> PASS
+/home/user/tpu/tb/tb_systolic_array.v:80: $finish called at 1635000 (1ps)
+tb_systolic_array N=16 : 256 rows checked, 0 errors -> PASS
+/home/user/tpu/tb/tb_systolic_array.v:80: $finish called at 3235000 (1ps)

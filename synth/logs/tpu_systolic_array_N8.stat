@@ -1,0 +1,71 @@
+
+11. Printing statistics.
+
+=== tpu_systolic_array_N8 ===
+
+   Number of wires:              44586
+   Number of wire bits:          61033
+   Number of public wires:        1337
+   Number of public wire bits:   14312
+   Number of memories:               0
+   Number of memory bits:            0
+   Number of processes:              0
+   Number of cells:              50062
+     sky130_fd_sc_hd__a2111oi_0     15
+     sky130_fd_sc_hd__a211o_1        1
+     sky130_fd_sc_hd__a211oi_1      63
+     sky130_fd_sc_hd__a21boi_0      67
+     sky130_fd_sc_hd__a21o_1        46
+     sky130_fd_sc_hd__a21oi_1     1681
+     sky130_fd_sc_hd__a221o_1        2
+     sky130_fd_sc_hd__a221oi_1      51
+     sky130_fd_sc_hd__a22o_1        28
+     sky130_fd_sc_hd__a22oi_1       68
+     sky130_fd_sc_hd__a311o_1       18
+     sky130_fd_sc_hd__a311oi_1      28
+     sky130_fd_sc_hd__a31o_2         1
+     sky130_fd_sc_hd__a31oi_1      101
+     sky130_fd_sc_hd__a41oi_1       47
+     sky130_fd_sc_hd__and2_0         2
+     sky130_fd_sc_hd__and3_1       302
+     sky130_fd_sc_hd__and3b_1        1
+     sky130_fd_sc_hd__buf_1          1
+     sky130_fd_sc_hd__clkbuf_1     284
+     sky130_fd_sc_hd__dfrtp_1     4492
+     sky130_fd_sc_hd__inv_1       5384
+     sky130_fd_sc_hd__inv_2          6
+     sky130_fd_sc_hd__lpflow_clkbufkapwr_1    151
+     sky130_fd_sc_hd__lpflow_clkinvkapwr_1    156
+     sky130_fd_sc_hd__lpflow_clkinvkapwr_2      2
+     sky130_fd_sc_hd__lpflow_inputiso0n_1    530
+     sky130_fd_sc_hd__lpflow_isobufsrc_1    765
+     sky130_fd_sc_hd__maj3_1       414
+     sky130_fd_sc_hd__nand2_1    13006
+     sky130_fd_sc_hd__nand2b_1      15
+     sky130_fd_sc_hd__nand3_1     2436
+     sky130_fd_sc_hd__nand3b_1      27
+     sky130_fd_sc_hd__nand4_1      994
+     sky130_fd_sc_hd__nor2_1      7915
+     sky130_fd_sc_hd__nor3_1       655
+     sky130_fd_sc_hd__nor4_1       119
+     sky130_fd_sc_hd__o2111ai_1     28
+     sky130_fd_sc_hd__o211a_1        1
+     sky130_fd_sc_hd__o211ai_1      58
+     sky130_fd_sc_hd__o21a_1       378
+     sky130_fd_sc_hd__o21ai_0     2247
+     sky130_fd_sc_hd__o21ai_1       40
+     sky130_fd_sc_hd__o21bai_1      36
+     sky130_fd_sc_hd__o221ai_1       5
+     sky130_fd_sc_hd__o22ai_1      876
+     sky130_fd_sc_hd__o311a_1        7
+     sky130_fd_sc_hd__o311ai_0       2
+     sky130_fd_sc_hd__o31ai_1       49
+     sky130_fd_sc_hd__o41a_1         2
+     sky130_fd_sc_hd__o41ai_1       80
+     sky130_fd_sc_hd__or2_2       1129
+     sky130_fd_sc_hd__or3_1        128
+     sky130_fd_sc_hd__xnor2_1     1462
+     sky130_fd_sc_hd__xor2_1      3660
+
+   Chip area for module '\tpu_systolic_array_N8': 337532.470400
+

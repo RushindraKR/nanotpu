@@ -1,0 +1,48 @@
+
+8. Printing statistics.
+
+=== tpu_pe ===
+
+   Number of wires:                786
+   Number of wire bits:            959
+   Number of public wires:          14
+   Number of public wire bits:     125
+   Number of memories:               0
+   Number of memory bits:            0
+   Number of processes:              0
+   Number of cells:                867
+     sky130_fd_sc_hd__a211oi_1       1
+     sky130_fd_sc_hd__a21boi_0       1
+     sky130_fd_sc_hd__a21o_1         3
+     sky130_fd_sc_hd__a21oi_1       31
+     sky130_fd_sc_hd__a311oi_1       1
+     sky130_fd_sc_hd__a41oi_1        2
+     sky130_fd_sc_hd__and2_0         1
+     sky130_fd_sc_hd__and3_1         7
+     sky130_fd_sc_hd__clkbuf_1       7
+     sky130_fd_sc_hd__dfrtp_1       57
+     sky130_fd_sc_hd__inv_1        115
+     sky130_fd_sc_hd__lpflow_clkbufkapwr_1      4
+     sky130_fd_sc_hd__lpflow_clkinvkapwr_1      1
+     sky130_fd_sc_hd__lpflow_inputiso0n_1     10
+     sky130_fd_sc_hd__lpflow_isobufsrc_1     11
+     sky130_fd_sc_hd__maj3_1         3
+     sky130_fd_sc_hd__nand2_1      219
+     sky130_fd_sc_hd__nand3_1       51
+     sky130_fd_sc_hd__nand4_1       16
+     sky130_fd_sc_hd__nor2_1       163
+     sky130_fd_sc_hd__nor3_1        13
+     sky130_fd_sc_hd__nor4_1         1
+     sky130_fd_sc_hd__o2111ai_1      1
+     sky130_fd_sc_hd__o21a_1        10
+     sky130_fd_sc_hd__o21ai_0       43
+     sky130_fd_sc_hd__o221ai_1       2
+     sky130_fd_sc_hd__o22ai_1        9
+     sky130_fd_sc_hd__o31ai_1        1
+     sky130_fd_sc_hd__o41ai_1        2
+     sky130_fd_sc_hd__or2_2         14
+     sky130_fd_sc_hd__xnor2_1       22
+     sky130_fd_sc_hd__xor2_1        45
+
+   Chip area for module '\tpu_pe': 5266.300800
+

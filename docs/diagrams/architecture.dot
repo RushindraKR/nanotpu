@@ -1,0 +1,32 @@
+digraph NanoTPU {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=11, nodesep=0.4, ranksep=0.45, bgcolor="white", pad=0.2, newrank=true];
+  node  [shape=box, style="rounded,filled", fillcolor="#eef4fc", color="#257de0", fontname="Helvetica", fontsize=10];
+  edge  [color="#666666", fontname="Helvetica", fontsize=8, fontcolor="#444444"];
+
+  host [label="Host CPU", fillcolor="#f4f4f4", color="#999999"];
+  subgraph cluster_tpu {
+    label="NanoTPU (tpu_top)"; fontsize=12; color="#c2c2c2"; style="rounded"; labeljust="l";
+    hif  [label="Host interface + CSRs\n32-bit memory-mapped bus · start / status / irq · perf counters"];
+    imem [label="Instruction Memory\n512 x 64b"];
+    ctrl [label="Controller\nfetch · in-order issue · scoreboard", fillcolor="#fde3d6", color="#f47230"];
+    we   [label="Weight engine", fillcolor="#fde3d6", color="#f47230"];
+    me   [label="MatMul engine\n(+1 pending)", fillcolor="#fde3d6", color="#f47230"];
+    ae   [label="Activation engine", fillcolor="#fde3d6", color="#f47230"];
+    wb   [label="Weight Buffer\n1024 x N x INT8 (SRAM)", fillcolor="#fff3d1", color="#f2a600"];
+    ub   [label="Unified Buffer\n1024 x N x INT8 (SRAM)", fillcolor="#fff3d1", color="#f2a600"];
+    sa   [label="N x N systolic array\nweight-stationary INT8 MACs\ndouble-buffered weights · skew / de-skew", fillcolor="#cce3fd", penwidth=2];
+    acc  [label="Accumulators\n1024 x N x INT32 (SRAM)\nread-modify-write + RAW bypass", fillcolor="#fff3d1", color="#f2a600"];
+    act  [label="Activation unit\nx Q >> S · round · ReLU · saturate"];
+    {rank=same; we; me; ae;}
+    {rank=same; wb; ub;}
+  }
+  host -> hif [dir=both, label=" program, weights, inputs, bias / results"];
+  hif -> imem; imem -> ctrl; hif -> ctrl [label="start"];
+  ctrl -> we; ctrl -> me; ctrl -> ae;
+  we -> wb [style=dashed]; me -> ub [style=dashed]; ae -> acc [style=dashed, constraint=false];
+  wb -> sa [label="LOAD_W (shadow shift)", color="#f2a600", penwidth=1.6];
+  ub -> sa [label="MATMUL: 1 row / clk", color="#257de0", penwidth=1.6];
+  sa -> acc [label="N x INT32 / clk", color="#257de0", penwidth=1.6];
+  acc -> act [label="ACTIVATE", color="#00b894", penwidth=1.6];
+  act -> ub [label="INT8 (next layer)", color="#00b894", penwidth=1.6, constraint=false];
+}
